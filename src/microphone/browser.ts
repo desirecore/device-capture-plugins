@@ -1,7 +1,8 @@
-import { cancel, submit } from '../client'
+import { cancel, RetrySaveError, submit } from '../client'
+import { armAction } from '../interaction'
 import { MicrophoneRecorder, openDevice } from './recorder'
 import { clock, mount } from './view'
-import { bytesPerFrame, headerBytes, maxSeconds, sampleRate } from './wave'
+import { maxSeconds, reviewWave } from './wave'
 
 const ui = mount()
 const labels = {
@@ -121,7 +122,7 @@ async function refreshDevices(requestPermission = false) {
 function ready(recorder: MicrophoneRecorder, label: string) {
   if (recording !== recorder) return
   render('recording', label + ' · 最长 ' + maxSeconds + ' 秒，停止后可试听。')
-  ui.stop.focus()
+  armAction(ui.stop)
   meterTimer = window.setInterval(() => {
     const bar = ui.bars.shift()!
     bar.style.height = Math.max(4, Math.min(68, 90 * Math.sqrt(recorder.readPeak()))) + 'px'
@@ -131,7 +132,7 @@ function ready(recorder: MicrophoneRecorder, label: string) {
   }, 70)
 }
 
-async function stop() {
+async function stop(interruption = '') {
   const recorder = recording
   if (!recorder || current !== 'recording') return
   window.clearInterval(meterTimer)
@@ -139,16 +140,25 @@ async function stop() {
   try {
     const bytes = await recorder.finish()
     if (recording !== recorder) return
+    const { seconds, notice } = reviewWave(bytes)
+    ui.time.textContent = seconds < 1 ? Math.max(1, Math.round(seconds * 1000)) + ' 毫秒' : clock(seconds)
+    ui.player.src = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
     audio = bytes
     recording = undefined
-    ui.time.textContent = clock((bytes.length - headerBytes) / (bytesPerFrame * sampleRate))
-    ui.player.src = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
-    render('preview', bytes.subarray(headerBytes).some(value => value !== 0)
-      ? '试听后可确认提交。重新录音将丢弃这一段。' : '录音没有声音，请检查静音开关或更换麦克风。')
+    const hint = interruption
+      ? interruption + '已保留此前录音，请试听后确认、重新录音或取消。' + notice
+      : notice || '试听后可确认提交。重新录音将丢弃这一段。'
+    render('preview', hint, Boolean(interruption || notice))
     ui.player.focus()
   } catch (error) {
-    if (recording === recorder) reset(describe(error), true)
+    if (recording === recorder) reset(interruption + describe(error), true)
   }
+}
+
+// 中断只能结束当前录音，不自动保存、重新打开设备或覆盖已生成的试听片段。
+function interrupt(reason: string) {
+  if (current === 'recording') void stop(reason)
+  else if (current === 'opening' || current === 'devices') reset(reason + '未开始录音，请重新选择设备或开始录音。', true)
 }
 
 async function start() {
@@ -161,7 +171,7 @@ async function start() {
     await recorder.start(ui.device.value, {
       onStop: () => { if (recorder === recording) void stop() },
       onReady: label => ready(recorder, label),
-      onInterrupted: message => { if (recorder === recording) reset(message, true) },
+      onInterrupted: message => { if (recorder === recording) interrupt(message) },
     })
   } catch (error) {
     if (recording === recorder) reset(describe(error), true)
@@ -177,11 +187,14 @@ async function confirmAudio() {
     if (ended()) return
     release()
     render('done', '已将录音交给本机 DesireCore。可以关闭此页。')
-  } catch {
-    if (!ended()) {
-      release()
-      render('expired', '无法确认录音保存结果，请回到 DesireCore 核对本次请求。', true)
+  } catch (error) {
+    if (ended()) return
+    if (error instanceof RetrySaveError) {
+      render('preview', error.message, true)
+      return
     }
+    release()
+    render('expired', '无法确认录音保存结果，请回到 DesireCore 核对本次请求。', true)
   }
 }
 
@@ -207,6 +220,10 @@ function expire() {
   release()
   render('expired', '请回到 DesireCore 查看本次请求状态。可以关闭此页。')
 }
+window.addEventListener('capture-disconnected', () => {
+  ui.player.pause()
+  interrupt('连接中断时已停止采集。')
+})
 window.addEventListener('capture-expired', expire)
 window.addEventListener('pagehide', expire)
 navigator.mediaDevices?.addEventListener('devicechange', () => { if (current === 'idle') void refreshDevices() })

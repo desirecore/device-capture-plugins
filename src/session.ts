@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { destinationFor } from './files'
+import { destinationFor, SaveUnavailable } from './files'
 import type { Product, Validate } from './products'
 
 export interface Capture {
@@ -26,7 +26,7 @@ function headers(response: ServerResponse, product: Product) {
 }
 
 // 一次调用仅接受一次确认。原始媒体数据只交给本次调用对应的格式校验器。
-export function capture(runtime: Capture, meta: unknown, signal: AbortSignal, timeoutMs: number): Promise<Receipt> {
+export function capture(runtime: Capture, meta: unknown, signal: AbortSignal, timeoutMs: number, leaseMs = 25_000): Promise<Receipt> {
   const { product, script, validate } = runtime
   signal.throwIfAborted()
   const target = destinationFor(product, meta)
@@ -38,11 +38,15 @@ export function capture(runtime: Capture, meta: unknown, signal: AbortSignal, ti
     const server = createServer({ maxHeaderSize: 8192, requestTimeout: 15_000, headersTimeout: 5000 })
     server.maxConnections = 12
     const timer = setTimeout(() => finish('等待用户确认超时。'), timeoutMs)
+    // 页面意外关闭或网络完全中断时可能收不到取消请求。只有当前页面能续期。
+    // 总时限从调用算起，心跳不会延长总时限。
+    const lease = setTimeout(() => finish('采集页面已失去连接，请重新发起。'), leaseMs)
     const onAbort = () => finish('会话已取消。')
     const finish = (result: Receipt | string) => {
       if (done) return
       done = true
       clearTimeout(timer)
+      clearTimeout(lease)
       signal.removeEventListener('abort', onAbort)
       server.close()
       // 设置 Connection: close 后仍可能有未发完请求的本地连接。
@@ -66,7 +70,10 @@ export function capture(runtime: Capture, meta: unknown, signal: AbortSignal, ti
       if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['x-capture-key'] !== key) {
         return reply(403)
       }
-      if (req.url === '/status') return reply(200, JSON.stringify({ destination: target.destination }), 'application/json')
+      if (req.url === '/status') {
+        lease.refresh()
+        return reply(200, JSON.stringify({ destination: target.destination }), 'application/json')
+      }
       if (req.url === '/cancel') {
         reply(204)
         return finish('用户取消了采集。')
@@ -77,6 +84,7 @@ export function capture(runtime: Capture, meta: unknown, signal: AbortSignal, ti
       const length = Number(req.headers['content-length'])
       if (!Number.isSafeInteger(length) || length < 1 || length > product.limit) return reply(413)
 
+      lease.refresh()
       receiving = true
       const chunks: Buffer[] = []
       req.setTimeout(12_000, () => req.destroy())
@@ -94,7 +102,11 @@ export function capture(runtime: Capture, meta: unknown, signal: AbortSignal, ti
           const receipt = target.save(validated.data)
           reply(204)
           finish({ ...validated.details, ...receipt })
-        } catch {
+        } catch (error) {
+          if (error instanceof SaveUnavailable) {
+            lease.refresh()
+            return reply(507)
+          }
           reply(500)
           finish('无法保存，请检查会话工作目录、权限和剩余空间。')
         }

@@ -58,7 +58,7 @@ for (const p of products) {
   contents.LICENSE = readFileSync(join(root, 'LICENSE'))
   contents['install.md'] = Buffer.from(`# ${p.name}
 
-1. 核对市场固定版本、ZIP 摘要和应用清单。在本机通过 AppAuthoring 准备、提交并核验发行包，不需要安装 npm 依赖。
+1. 在开源市场选择「交给 Agent 安装」及运行当前服务的本机。核对固定版本、ZIP 摘要和应用清单，通过 AppAuthoring 准备、提交并核验发行包。不需要安装 npm 依赖。
 2. 在「应用 → 插件」中启用。需要本机桌面环境、Node.js 22.12+ 和现代默认浏览器。Linux 需要 xdg-open。
 3. 选定可写的会话工作目录，告诉智能体「请使用${p.name}插件让我${p.action}」。工具名为 ${p.tool}，无参数。
 4. ${p.purpose} 确认前请核对选择的目录是否共享或同步。取消不保存。拒绝权限时请检查系统及站点设置，再重新发起。

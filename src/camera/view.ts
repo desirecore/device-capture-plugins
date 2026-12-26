@@ -45,6 +45,7 @@ export const page = `
   :focus-visible { outline: 3px solid #508bfd; outline-offset: 3px; }
   .actions { margin-top: 18px; border-top: 1px solid #edf0f6; padding-top: 18px; flex-wrap: wrap; }
   #cancel { margin-right: auto; }
+  #retake { min-width: 130px; }
   footer { display: flex; align-items: flex-start; justify-content: center; gap: 7px; margin: 14px auto; }
   footer svg { flex: none; margin-top: 2px; }
   @media (max-width: 600px) {
@@ -58,7 +59,7 @@ export const page = `
     #controls { grid-template-columns: minmax(0, 1fr) auto; gap: 10px 16px; margin-top: 10px; }
     #controls label:first-child { grid-column: 1 / -1; }
     button { padding: 9px 12px; }
-    button.primary { min-width: 105px; }
+    button.primary, #retake { min-width: 105px; }
     .actions { gap: 7px; padding-top: 12px; margin-top: 12px; }
     footer { justify-content: flex-start; margin-left: 4px; }
   }
@@ -89,9 +90,9 @@ export const page = `
         <p id="hint">点击「打开摄像头」，在浏览器中允许使用摄像头。</p>
       </div>
     </div>
-    <div class="info sub"><span id="summary">先预览，再拍照。确认后才会保存照片。</span><span id="size"></span></div>
+    <div class="info sub"><span id="summary" role="status">先预览，再拍照。确认后才会保存照片。</span><span id="size"></span></div>
     <div id="controls" hidden>
-      <label>摄像头<select id="device" aria-label="摄像头"></select></label>
+      <label>摄像头<select id="device" aria-label="摄像头"><option value="">系统默认摄像头</option></select></label>
       <label>分辨率<select id="resolution" aria-label="分辨率">
         <option value="">自动</option><option value="640x480">640 × 480</option>
         <option value="1280x720">1280 × 720</option><option value="1920x1080">1920 × 1080</option>
@@ -101,8 +102,8 @@ export const page = `
     </div>
     <div class="actions" id="actions">
       <button id="cancel" type="button">取消</button>
-      <button id="retake" type="button" hidden>重拍</button>
       <button id="main" class="primary" type="button">打开摄像头</button>
+      <button id="retake" type="button" hidden>重拍</button>
     </div>
   </section>
   <footer class="sub">

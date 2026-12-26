@@ -24,3 +24,8 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm test
+      - name: Run browser regressions with simulated devices
+        if: runner.os == 'Linux'
+        run: |
+          node node_modules/playwright-core/cli.js install chromium --only-shell
+          npm run test:browser
