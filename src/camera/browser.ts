@@ -1,4 +1,5 @@
-import { cancel, submit } from '../client'
+import { cancel, RetrySaveError, submit } from '../client'
+import { armAction } from '../interaction'
 import { page } from './view'
 import { maxEdge, maxPhotoBytes } from './validate'
 
@@ -18,6 +19,7 @@ const media = navigator.mediaDevices
 type Phase = 'idle' | 'loading' | 'live' | 'review' | 'encoding' | 'saving' | 'error' | 'done'
 let phase: Phase = 'idle'
 let generation = 0
+let enumeration = 0
 let stream: MediaStream | undefined
 let photo: Blob | undefined
 let photoURL = ''
@@ -36,7 +38,7 @@ function show(next: Phase, status: string, summary: string, button = '', heading
   main.textContent = button
   cancelButton.disabled = next === 'saving'
   retake.hidden = next !== 'review'
-  get('controls').hidden = next !== 'live' && !(next === 'error' && device.options.length)
+  get('controls').hidden = next !== 'live' && next !== 'error'
   video.hidden = next !== 'live' && next !== 'loading'
   preview.hidden = next !== 'review' && next !== 'saving'
   get('placeholder').hidden = !heading
@@ -69,32 +71,36 @@ function fail(reason: string) {
   disconnect()
   discard()
   show('error', '已关闭', '调整设备或设置后可以重试。', '重新打开', '无法继续拍照', reason)
+  void refreshDevices()
 }
 
 function mediaError(error: unknown) {
   switch (error instanceof DOMException ? error.name : '') {
     case 'NotAllowedError': return '请在浏览器和系统设置中允许访问摄像头。'
     case 'NotFoundError': return '未找到可用摄像头，请检查设备连接。'
-    case 'NotReadableError': return '摄像头可能被占用，请关闭其他使用它的程序。'
+    case 'NotReadableError': return '摄像头可能被占用，请改选其他摄像头或关闭占用它的程序。'
     case 'OverconstrainedError': return '所选设备或分辨率不可用，请重新选择或改用自动分辨率。'
     default: return '摄像头未能正常启动，请检查浏览器权限和设备。'
   }
 }
 
 async function refreshDevices() {
+  if (!media?.enumerateDevices || phase === 'done') return
   const turn = generation
+  const request = ++enumeration
+  const list = await media.enumerateDevices().catch(() => undefined)
+  if (!list || turn !== generation || request !== enumeration) return
   const track = stream?.getVideoTracks()[0]
   const id = track?.getSettings().deviceId || device.value
-  if (!media || (!track && !device.options.length)) return
-  const list = await media.enumerateDevices().catch(() => [])
-  if (turn !== generation) return
+  // 首次打开前只能显示已获浏览器授权的设备。枚举不会拉起相机。
   const cameras = list.filter(item => item.kind === 'videoinput' && item.deviceId)
-  device.replaceChildren()
-  if (!id || !cameras.some(item => item.deviceId === id)) {
-    device.add(new Option(track?.label || (id ? '已选摄像头离线' : '系统默认摄像头'), id))
+  device.replaceChildren(new Option('系统默认摄像头', ''))
+  if (id && !cameras.some(item => item.deviceId === id)) {
+    device.add(new Option(track?.label || '已选摄像头离线', id))
   }
   cameras.forEach((item, i) => device.add(new Option(item.label || '摄像头 ' + (i + 1), item.deviceId)))
   device.value = id
+  if (phase === 'idle') get('controls').hidden = !cameras.length
 }
 
 function showDimensions() {
@@ -170,19 +176,33 @@ function takePhoto() {
     context.drawImage(video, 0, 0)
     disconnect()
     show('encoding', '生成预览', '摄像头已关闭。', '', '正在生成照片')
-    canvas.toBlob(blob => {
+    canvas.toBlob(async blob => {
       if (turn !== generation) return
       if (!blob || blob.type !== 'image/jpeg' || !blob.size) return fail('无法生成 JPEG 照片，请重试。')
       if (blob.size > maxPhotoBytes) return fail('照片超过 12 MiB，请降低分辨率。')
-      photo = blob
       photoURL = URL.createObjectURL(blob)
       preview.src = photoURL
-      show('review', '待确认', '摄像头已关闭。请核对照片后确认。', '确认使用')
-      get('size').textContent = width + ' × ' + height + ' · JPEG'
+      try {
+        await preview.decode()
+      } catch {
+        if (turn === generation) fail('无法显示照片预览，请重新拍摄。')
+        return
+      }
+      if (turn !== generation) return
+      photo = blob
+      reviewPhoto()
     }, 'image/jpeg', 0.92)
   } catch {
     fail('无法拍摄当前画面，请重新打开摄像头。')
   }
+}
+
+function reviewPhoto(error?: string) {
+  show('review', error ? '保存失败' : '待确认', error || '摄像头已关闭。请核对照片后确认。', error ? '重试保存' : '确认使用')
+  get('size').textContent = preview.naturalWidth + ' × ' + preview.naturalHeight + ' · JPEG'
+  // 拍照后布局可能滚动；不让同一连击在预览页保存或重新打开摄像头。
+  armAction(main)
+  armAction(retake)
 }
 
 async function savePhoto(blob: Blob) {
@@ -193,8 +213,10 @@ async function savePhoto(blob: Blob) {
     if (turn !== generation) return
     await submit(bytes)
     if (turn === generation) finish('已完成', '照片已保存')
-  } catch {
-    if (turn === generation) finish('提交失败', '无法确认保存结果', '请回到 DesireCore 查看本次请求的状态。')
+  } catch (error) {
+    if (turn !== generation) return
+    if (error instanceof RetrySaveError) return reviewPhoto(error.message)
+    finish('提交失败', '无法确认保存结果', '请回到 DesireCore 查看本次请求的状态。')
   }
 }
 
@@ -217,6 +239,10 @@ resolution.onchange = () => { if (phase === 'live') void openCamera() }
 mirror.onchange = () => { video.classList.toggle('flipped', mirror.checked) }
 video.onresize = showDimensions
 media?.addEventListener('devicechange', refreshDevices)
+void refreshDevices()
+window.addEventListener('capture-disconnected', () => {
+  if (phase === 'live' || phase === 'loading') fail('连接中断，摄像头已关闭。恢复后请手动重新打开。')
+})
 window.addEventListener('capture-expired', () => {
   if (phase !== 'done') finish('已结束', '本次请求已结束', '如需拍照，请回到 DesireCore 重新发起。')
 })

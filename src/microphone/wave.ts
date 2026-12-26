@@ -41,3 +41,14 @@ export function encodeWave(samples: Float32Array): Uint8Array<ArrayBuffer> {
   }
   return bytes
 }
+
+/** 仅用于本机试听提示。启动时极短的全零片段常来自设备尚未给出有效采样。 */
+export function reviewWave(bytes: Uint8Array) {
+  const pcm = bytes.subarray(headerBytes)
+  const seconds = pcm.length / (bytesPerFrame * sampleRate)
+  const silent = !pcm.some(byte => byte !== 0)
+  if (silent && seconds < 0.1) throw new Error('录音过短且没有声音，请检查设备后重新录音。')
+  if (silent) return { seconds, notice: '录音没有声音，请检查静音开关或更换麦克风后重新录音。' }
+  if (seconds < 0.25) return { seconds, notice: '本次录音过短，请先试听。若是误触，请重新录音。' }
+  return { seconds, notice: '' }
+}

@@ -1,7 +1,7 @@
 {
   "name": "@desirecore/device-capture-plugins",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -10,11 +10,13 @@
   "scripts": {
     "release": "tsx scripts/release.ts",
     "test": "tsx --test test/*.test.ts src/*/*.test.ts",
-    "pretest": "npm run release"
+    "pretest": "npm run release",
+    "test:browser": "tsx --test test/browser/*.test.ts"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
     "fflate": "0.8.2",
+    "playwright-core": "1.66.1",
     "tsx": "4.23.15"
   }
 }

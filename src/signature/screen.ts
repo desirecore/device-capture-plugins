@@ -44,17 +44,18 @@ export const screen = `
     </div>
   </div>
   <div id="review" hidden>
-    <div class="bar"><strong>签章预览</strong><span id="size"></span></div>
+    <div class="bar">
+      <strong tabindex="-1" id="preview-heading">签章预览</strong>
+      <span id="size"></span>
+      <button id="back">继续书写</button>
+    </div>
     <div class="sheet checker"><canvas id="preview" aria-label="签章图片预览"></canvas></div>
   </div>
   <div id="feedback" role="status" aria-live="polite"></div>
   <footer>
     <button id="cancel">取消</button>
-    <div class="tools">
-      <button id="back" hidden>继续书写</button>
-      <button id="next" class="primary" disabled>预览签章</button>
-      <button id="confirm" class="primary" hidden>确认保存</button>
-    </div>
+    <button id="next" class="primary" disabled>预览签章</button>
+    <button id="confirm" class="primary" hidden>确认保存</button>
   </footer>
 </section>`
 
@@ -103,7 +104,12 @@ button.primary:not(:disabled):hover{background:#0e50c3}
 p,#size,#feedback{color:#58677d;font-size:14px}
 #feedback{padding:13px 2px 16px}
 #feedback.error{color:#b22524}
-footer{border-top:1px solid #e8ebf1;padding-top:15px}
+footer{display:grid;grid-template-columns:1fr auto 1fr;border-top:1px solid #e8ebf1;padding-top:15px}
+#cancel{justify-self:start}
+#next{grid-column:3;justify-self:end}
+#confirm{grid-column:2}
+#back{width:auto;color:#175dd8;font-size:14px}
+#preview-heading:focus{outline:none}
 p{margin:16px 3px 0}
 .finished{padding:38px 24px;text-align:center}
 .finished h2{font-size:21px;margin:0}

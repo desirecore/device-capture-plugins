@@ -63,7 +63,7 @@ export class MicrophoneRecorder {
     if (signal.aborted) return
     const track = stream.getAudioTracks()[0]
     const interrupted = () => {
-      if (!signal.aborted) callbacks.onInterrupted('麦克风已断开，录音已丢弃。请检查连接后重新录音。')
+      if (!signal.aborted) callbacks.onInterrupted('麦克风已断开。')
     }
     track.addEventListener('ended', interrupted, { signal })
     const context = new AudioContext()
@@ -84,7 +84,7 @@ export class MicrophoneRecorder {
     })
     this.node = node
     node.onprocessorerror = () => {
-      if (!signal.aborted) callbacks.onInterrupted('录音处理中断，请重新录音。')
+      if (!signal.aborted) callbacks.onInterrupted('录音处理中断。')
     }
     this.samples = new Float32Array(this.rate * maxSeconds)
     node.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {

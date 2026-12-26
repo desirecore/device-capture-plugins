@@ -1,4 +1,6 @@
-import { cancel, submit } from '../client'
+import { cancel, RetrySaveError, submit } from '../client'
+import { armAction } from '../interaction'
+import { sampleStroke } from './stroke'
 import { checkInk, inks, paper, renderInk, type Point, type Signature } from './ink'
 import { screen, styles } from './screen'
 
@@ -68,12 +70,6 @@ function redraw() {
   refresh()
 }
 
-function point(event: PointerEvent): Point {
-  const rect = canvas.getBoundingClientRect()
-  const coord = (px: number, size: number, max: number) => Math.min(max - 1, Math.max(0, Math.round(px * max / size)))
-  return [coord(event.clientX - rect.left, rect.width, paper.width), coord(event.clientY - rect.top, rect.height, paper.height)]
-}
-
 canvas.addEventListener('pointerdown', event => {
   if (state !== 'editing' || event.button !== 0 || active !== null || !event.isPrimary) return
   allowedPoints = paper.maxPoints - drawing.strokes.reduce((sum, stroke) => sum + stroke.length, 0)
@@ -81,19 +77,20 @@ canvas.addEventListener('pointerdown', event => {
     hint('已达到书写上限，请预览或撤销后再写。', true)
     return
   }
+  const start = sampleStroke(event, canvas.getBoundingClientRect())?.point
+  if (!start) return
   canvas.setPointerCapture(event.pointerId)
   active = event.pointerId
-  const start = point(event)
   cleared = []
   drawing.strokes.push([start])
   line(start, start)
   refresh()
 })
 
-function end(event: PointerEvent, rollback = false) {
-  if (active !== event.pointerId) return
+function end(pointerId: number, rollback = false) {
+  if (active !== pointerId) return
   active = null
-  if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId)
+  if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId)
   if (rollback) {
     drawing.strokes.pop()
     redraw()
@@ -103,16 +100,22 @@ function end(event: PointerEvent, rollback = false) {
 function move(event: PointerEvent) {
   if (active !== event.pointerId) return
   const stroke = drawing.strokes.at(-1)!
-  const [x, y] = point(event)
   const prev = stroke.at(-1)!
-  if (prev[0] === x && prev[1] === y) return
+  const sample = sampleStroke(event, canvas.getBoundingClientRect(), prev)
+  if (!sample) return end(event.pointerId)
+  const [x, y] = sample.point
+  if (prev[0] === x && prev[1] === y) {
+    if (sample.end) end(event.pointerId)
+    return
+  }
   if (stroke.length >= allowedPoints) {
-    end(event, true)
+    end(event.pointerId, true)
     hint('笔迹超出上限，已撤回这一笔。请预览或撤销后再写。', true)
     return
   }
   stroke.push([x, y])
   line(prev, [x, y])
+  if (sample.end) end(event.pointerId)
 }
 
 canvas.addEventListener('pointermove', event => {
@@ -122,10 +125,10 @@ canvas.addEventListener('pointermove', event => {
 })
 canvas.addEventListener('pointerup', event => {
   move(event)
-  end(event)
+  end(event.pointerId)
 })
-canvas.addEventListener('pointercancel', event => end(event, true))
-canvas.addEventListener('lostpointercapture', event => end(event, true))
+canvas.addEventListener('pointercancel', event => end(event.pointerId, true))
+canvas.addEventListener('lostpointercapture', event => end(event.pointerId, true))
 main.addEventListener('change', event => {
   const input = event.target
   if (!(input instanceof HTMLInputElement) || state !== 'editing') return
@@ -167,11 +170,13 @@ next.addEventListener('click', () => {
   approvedPreview = new TextEncoder().encode(JSON.stringify(drawing))
   byId('size').textContent = width + ' × ' + height + ' px · PNG'
   mode(true)
-  hint('方格代表透明区域。此操作只保存图片，不会自动签署文档。')
-  back.focus()
+  armAction(confirm)
+  hint('方格代表透明区域。只保存 PNG 图片，不会签署文件。')
+  byId('preview-heading').focus({ preventScroll: true })
 })
 back.addEventListener('click', () => {
   approvedPreview = undefined
+  confirm.textContent = '确认保存'
   mode(false)
   refresh()
   next.focus()
@@ -203,7 +208,15 @@ confirm.addEventListener('click', async () => {
   try {
     await submit(approvedPreview)
     finish('签章已提交', '可以关闭此页，回到 DesireCore 查看保存结果。')
-  } catch {
+  } catch (error) {
+    if (error instanceof RetrySaveError) {
+      state = 'preview'
+      discard.disabled = back.disabled = false
+      confirm.textContent = '重试保存'
+      armAction(confirm)
+      hint(error.message, true)
+      return
+    }
     finish('未能确认保存结果', '请关闭此页并回到 DesireCore 核对结果。')
   }
 })
@@ -211,6 +224,10 @@ discard.addEventListener('click', async () => {
   if (state !== 'editing' && state !== 'preview') return
   finish('已取消', '本次笔迹已清除，可以关闭此页。')
   try { await cancel() } catch { /* 本地已丢弃，离线时请求由宿主超时收尾。 */ }
+})
+// 页面短时失联会暂停接收指针事件，先收笔以免重连后误连两段轨迹。
+window.addEventListener('capture-disconnected', () => {
+  if (active !== null) end(active)
 })
 window.addEventListener('capture-expired', () => finish('请求已结束', '请回到 DesireCore 查看结果或重新发起请求。'))
 redraw()
