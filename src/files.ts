@@ -11,13 +11,8 @@ export class SaveUnavailable extends Error {}
 
 function requireWritable(root: string) {
   try {
+    // Windows 的预检仅供参考，实际创建权限在用户确认后的排他写入时检查。
     accessSync(root, constants.W_OK | constants.X_OK)
-    // Windows 的 access 不检查目录 ACL，以独占创建的空文件探测实际权限，立即清理。
-    if (process.platform === 'win32') {
-      const path = join(root, '.capture-check-' + randomUUID())
-      const fd = openSync(path, 'wx', 0o600)
-      try { closeSync(fd) } finally { unlinkSync(path) }
-    }
   } catch {
     throw new Error('无法写入会话工作目录，请检查权限或选择可写的目录。')
   }
