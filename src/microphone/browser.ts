@@ -40,7 +40,9 @@ function render(next: Phase, hint: string, error = false) {
   const hasPreview = next === 'preview' || next === 'sending'
   ui.deviceRow.hidden = terminal || hasPreview
   ui.device.disabled = ui.refresh.disabled = next !== 'idle'
-  ui.start.hidden = next !== 'idle'
+  // 等待权限期间保留原按钮的占位，避免取消按钮扩展到第二击的位置。
+  ui.start.hidden = next !== 'idle' && next !== 'opening'
+  ui.start.disabled = next === 'opening'
   ui.stop.hidden = next !== 'recording'
   ui.retry.hidden = ui.confirm.hidden = !hasPreview
   ui.retry.disabled = ui.confirm.disabled = next === 'sending'

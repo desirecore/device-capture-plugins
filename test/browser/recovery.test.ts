@@ -138,3 +138,75 @@ test('提交时只读可恢复，重新确认前无文件', {
   assert.match(String((await result).path), /\.png$/)
   assert.equal(readdirSync(cwd).length, 1)
 })
+
+for (const height of [435, 800]) {
+  for (const slow of [true, false]) {
+    test(`双击开始只录一次，单击取消释放设备（高度 ${height}，${slow ? '延迟打开' : '已授权'}）`, async t => {
+      const { page, cwd, result } = await start(t, 'microphone', { width: 900, height })
+      await page.evaluate(slow => {
+        const media = navigator.mediaDevices
+        const get = media.getUserMedia.bind(media)
+        const tracks: MediaStreamTrack[] = []
+        Object.assign(window, { tracks })
+        media.getUserMedia = async constraints => {
+          if (slow) await new Promise(resolve => setTimeout(resolve, 600))
+          const stream = await get(constraints)
+          tracks.push(...stream.getTracks())
+          return stream
+        }
+      }, slow)
+      await page.locator('#start').scrollIntoViewIfNeeded()
+      await doublePress(page, '#start')
+      assert.notEqual(await page.locator('body').getAttribute('data-phase'), 'cancelled')
+      await page.waitForSelector('body[data-phase="recording"] #stop:enabled')
+      const states = () => page.evaluate(() =>
+        (window as Window & { tracks: MediaStreamTrack[] }).tracks.map(track => track.readyState))
+      assert.deepEqual(await states(), ['live'])
+      await page.click('#cancel')
+      await assert.rejects(result, /用户取消/)
+      assert.deepEqual(await states(), ['ended'])
+      assert.deepEqual(readdirSync(cwd), [])
+    })
+  }
+}
+
+test('手写签章按住移出边界再返回，四次拖动仍为四笔', async t => {
+  const { page, result } = await start(t, 'signature')
+  const { x, y, width, height } = (await page.locator('#paper').boundingBox())!
+  for (let i = 1; i <= 4; i++) {
+    const row = y + height * i / 5
+    await page.mouse.move(x + 30, row)
+    await page.mouse.down()
+    await page.mouse.move(x + width + 8, row, { steps: 6 })
+    await page.mouse.move(x + width + 8, row + 20)
+    await page.mouse.move(x + 30, row + 20, { steps: 6 })
+    await page.mouse.up()
+  }
+  await page.click('#next')
+  await page.click('#confirm')
+  assert.equal((await result).strokes, 4)
+})
+
+test('模拟麦克风断开后保留试听，确认前不写文件', async t => {
+  const { page, result, cwd } = await start(t, 'microphone')
+  await page.evaluate(() => {
+    const media = navigator.mediaDevices
+    const get = media.getUserMedia.bind(media)
+    media.getUserMedia = async constraints => {
+      const stream = await get(constraints)
+      const [track] = stream.getAudioTracks()
+      window.addEventListener('unplug', () => {
+        track.stop()
+        track.dispatchEvent(new Event('ended'))
+      }, { once: true })
+      return stream
+    }
+  })
+  await page.click('#start')
+  await page.waitForSelector('#stop:enabled')
+  await page.evaluate(() => window.dispatchEvent(new Event('unplug')))
+  await page.waitForSelector('body[data-phase="preview"]')
+  assert.deepEqual(readdirSync(cwd), [])
+  await page.click('#confirm')
+  assert.ok(Number((await result).durationMs) > 100)
+})
